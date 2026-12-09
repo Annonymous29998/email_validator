@@ -81,6 +81,7 @@ class DomainInfo:
     mx_hosts: List[str]
     is_catch_all: Optional[bool] = None
     error: Optional[str] = None
+    smtp_error: Optional[str] = None
 
 
 def email_domain(email: str) -> str:
@@ -224,7 +225,7 @@ class EmailValidator:
         self._connect_failures = 0
         self._connect_successes = 0
         self._smtp_unreachable = False
-        self._smtp_fail_limit = 6
+        self._smtp_fail_limit = 3
 
     def _lock_for(self, domain: str) -> Lock:
         with self._cache_lock:
@@ -354,6 +355,7 @@ class EmailValidator:
                 self._note_connect_failure()
                 if self._smtp_unreachable:
                     return None, None, "port 25 blocked"
+                break
             except smtplib.SMTPException as exc:
                 last_error = str(exc) or exc.__class__.__name__
         return None, None, last_error or "could not reach mail server"
@@ -374,12 +376,22 @@ class EmailValidator:
                     return make_result(email, "unknown", reason, format_ok=True, mx_ok=None)
                 return make_result(email, "invalid", "No mail server found", format_ok=True, mx_ok=False)
 
+            if info.smtp_error or self._smtp_unreachable:
+                return make_result(
+                    email,
+                    "unknown",
+                    describe_probe_error(info.smtp_error or "port 25 blocked"),
+                    format_ok=True,
+                    mx_ok=True,
+                )
+
             need_catch_all = info.is_catch_all is None
             code, catch_all, err = self.probe_mailbox(email, domain, info.mx_hosts, need_catch_all)
             self._remember_catch_all(domain, catch_all)
 
             if code is None:
-                return make_result(email, "unknown", describe_probe_error(err), format_ok=True, mx_ok=None)
+                info.smtp_error = err or "port 25 blocked"
+                return make_result(email, "unknown", describe_probe_error(err), format_ok=True, mx_ok=True)
 
             kind = classify_rcpt_code(code)
             opaque = is_opaque_provider(domain)
