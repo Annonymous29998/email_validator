@@ -266,6 +266,7 @@ class Api:
                 write_csv=autosave,
                 on_result=self._on_result,
                 cancel_event=self.cancel_event,
+                probe_smtp=str(settings.get("method", "smtp")).lower() != "mx",
             )
             cancelled = self.cancel_event is not None and self.cancel_event.is_set()
             done_payload = {

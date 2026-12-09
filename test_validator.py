@@ -136,6 +136,23 @@ class HonestyTests(unittest.TestCase):
         self.assertEqual(result.category, "unknown")
         self.assertNotIn("Valid", result.status)
 
+    def test_mx_only_marks_custom_domain_valid_without_smtp(self):
+        validator = EmailValidator(probe_smtp=False)
+        validator.get_domain_info = lambda _domain: DomainInfo(mx_hosts=["mail.example.com"])
+        result = validator.check_email("person@example.com")
+        self.assertEqual(result.category, "valid")
+        self.assertTrue(result.mx_ok)
+        self.assertIn("MX", result.reason)
+
+    def test_mx_only_keeps_gmail_unknown(self):
+        validator = EmailValidator(probe_smtp=False)
+        validator.get_domain_info = lambda _domain: DomainInfo(
+            mx_hosts=["gmail-smtp-in.l.google.com"]
+        )
+        result = validator.check_email("person@gmail.com")
+        self.assertEqual(result.category, "unknown")
+        self.assertTrue(result.mx_ok)
+
     def test_confirmed_custom_domain_can_be_valid(self):
         validator = EmailValidator()
         validator.get_domain_info = lambda _domain: DomainInfo(

@@ -219,10 +219,17 @@ def emails_for_category(results: Iterable[CheckResult], category: str) -> List[s
 
 
 class EmailValidator:
-    def __init__(self, timeout: int = 10, delay: float = 0.4, cancel_event: Optional[Event] = None) -> None:
+    def __init__(
+        self,
+        timeout: int = 10,
+        delay: float = 0.4,
+        cancel_event: Optional[Event] = None,
+        probe_smtp: bool = True,
+    ) -> None:
         self.timeout = timeout
         self.delay = delay
         self.cancel_event = cancel_event
+        self.probe_smtp = probe_smtp
         self._resolver = dns.resolver.Resolver()
         self._resolver.lifetime = timeout
         self._resolver.timeout = timeout
@@ -434,6 +441,23 @@ class EmailValidator:
                     return make_result(email, "unknown", reason, format_ok=True, mx_ok=None)
                 return make_result(email, "invalid", "No mail server found", format_ok=True, mx_ok=False)
 
+            if not self.probe_smtp:
+                if is_opaque_provider(domain):
+                    return make_result(
+                        email,
+                        "unknown",
+                        "MX found; this provider does not confirm mailboxes",
+                        format_ok=True,
+                        mx_ok=True,
+                    )
+                return make_result(
+                    email,
+                    "valid",
+                    "Mail server found (MX). Mailbox was not probed.",
+                    format_ok=True,
+                    mx_ok=True,
+                )
+
             if info.smtp_error or self._smtp_unreachable:
                 return make_result(
                     email,
@@ -585,13 +609,16 @@ def validate_email_list(
     write_csv: bool = True,
     on_result: Optional[Callable[[CheckResult, int, int], None]] = None,
     cancel_event: Optional[Event] = None,
+    probe_smtp: bool = True,
 ) -> Dict[str, List[CheckResult]]:
     if not emails:
         if on_result is None:
             print("No emails to validate.")
         return empty_buckets()
 
-    validator = EmailValidator(timeout=timeout, delay=delay, cancel_event=cancel_event)
+    validator = EmailValidator(
+        timeout=timeout, delay=delay, cancel_event=cancel_event, probe_smtp=probe_smtp
+    )
     buckets = empty_buckets()
     start_time = time.time()
     total = len(emails)
@@ -662,6 +689,11 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
         default=0.4,
         help="Minimum seconds between SMTP probes to the same domain (default: 0.4)",
     )
+    parser.add_argument(
+        "--mx-only",
+        action="store_true",
+        help="Skip SMTP mailbox probes (works when port 25 is blocked)",
+    )
     return parser.parse_args(argv)
 
 
@@ -676,6 +708,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         timeout=max(1, args.timeout),
         delay=max(0.0, args.delay),
         output_dir=args.output_dir,
+        probe_smtp=not args.mx_only,
     )
     return 0
 

@@ -160,7 +160,7 @@
       opacity: 0.55;
       cursor: not-allowed;
     }
-    textarea, input[type="text"] {
+    textarea, input[type="text"], select {
       width: 100%;
       border: 1px solid var(--line);
       background: #0f172a;
@@ -232,7 +232,7 @@
       <div class="logo">@</div>
       <div>
         <h1>Email Validator</h1>
-        <p>Load a list, press Start, and sort addresses into valid, catch-all, invalid, and unknown. Gmail, Outlook, and Yahoo are marked unknown because they hide real mailboxes.</p>
+        <p>Load a list, press Start, and sort addresses into valid, catch-all, invalid, and unknown. Use Domain MX on AWS (port 25 is blocked). Mailbox SMTP needs outbound port 25.</p>
       </div>
     </header>
     <div class="layout">
@@ -256,6 +256,14 @@
 
         <h2>2. Settings</h2>
         <div class="card">
+          <div class="setting">
+            <div class="setting-top"><span>Check method</span></div>
+            <p class="hint" id="methodHint">MX works on AWS. Mailbox checks need port 25.</p>
+            <select id="method">
+              <option value="mx">Domain MX (works without port 25)</option>
+              <option value="smtp">Mailbox SMTP (needs port 25)</option>
+            </select>
+          </div>
           <div class="setting">
             <div class="setting-top"><span>Speed</span><span id="workersVal">10</span></div>
             <p class="hint">How many checks at once</p>
@@ -701,6 +709,7 @@
           delay: Number($("delay").value),
           outputDir: $("outputDir").value,
           autosave: $("autosave").checked,
+          method: $("method").value,
         });
         if (!res.ok) {
           stopProgressPoll();

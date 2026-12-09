@@ -102,6 +102,7 @@ class UiContractTests(unittest.TestCase):
         self.assertIn(">Format<", html)
         self.assertIn(">MX<", html)
         self.assertIn('id="toast"', html)
+        self.assertIn('id="method"', html)
         self.assertIn("Documents", Path(__file__).with_name("app.py").read_text(encoding="utf-8"))
         self.assertIn("EmailValidator", Path(__file__).with_name("app.py").read_text(encoding="utf-8"))
 
