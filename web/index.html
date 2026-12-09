@@ -204,15 +204,25 @@
     }
     .toast {
       position: fixed;
-      right: 20px;
-      bottom: 20px;
-      background: #0f172a;
-      border: 1px solid var(--line);
-      color: var(--text);
-      padding: 12px 14px;
+      top: 18px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 9999;
+      min-width: 240px;
+      max-width: min(560px, 86%);
+      text-align: center;
+      background: #059669;
+      color: #fff;
+      font-weight: 700;
+      font-size: 15px;
+      padding: 14px 22px;
       border-radius: 12px;
-      box-shadow: var(--shadow);
+      box-shadow: 0 12px 40px rgba(0, 0, 0, 0.45);
       display: none;
+      pointer-events: none;
+    }
+    .toast.error {
+      background: #e11d48;
     }
   </style>
 </head>
@@ -325,7 +335,7 @@
       </main>
     </div>
   </div>
-  <div class="toast" id="toast"></div>
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
   <script>
     const FILTER_COPY = {
       all: { title: "All results", button: "Copy all" },
@@ -346,11 +356,14 @@
     };
 
     const $ = (id) => document.getElementById(id);
-    const toast = (message) => {
+    let toastTimer = null;
+    const toast = (message, kind) => {
       const el = $("toast");
       el.textContent = message;
+      el.className = "toast" + (kind === "error" ? " error" : "");
       el.style.display = "block";
-      setTimeout(() => { el.style.display = "none"; }, 2400);
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => { el.style.display = "none"; }, 3200);
     };
 
     function updateCopyLabels() {
@@ -435,31 +448,55 @@
 
     async function copyText(text, successMessage) {
       if (!text) {
-        toast("Nothing to copy");
+        toast("Nothing to copy", "error");
         return false;
       }
-      const api = window.pywebview && window.pywebview.api;
-      if (api && api.copy_text) {
-        const res = await api.copy_text(text);
-        if (res && res.ok) {
-          toast(successMessage);
+      try {
+        const api = window.pywebview && window.pywebview.api;
+        if (api && api.copy_text) {
+          const res = await api.copy_text(text);
+          if (res && res.ok) {
+            toast(successMessage || "Copied");
+            return true;
+          }
+        }
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          await navigator.clipboard.writeText(text);
+          toast(successMessage || "Copied");
           return true;
         }
-      }
-      try {
-        await navigator.clipboard.writeText(text);
-        toast(successMessage);
-        return true;
+        toast("Could not copy", "error");
+        return false;
       } catch (err) {
-        toast("Could not copy");
+        toast("Could not copy", "error");
         return false;
       }
     }
 
     async function copyCurrentTab() {
       const rows = visibleRows();
-      const label = (FILTER_COPY[state.filter] || FILTER_COPY.all).button.replace("Copy ", "");
-      return copyText(rows.map((row) => row.email).join("\n"), `Copied ${rows.length} ${label} emails`);
+      if (!rows.length) {
+        toast("Nothing to copy", "error");
+        return false;
+      }
+      const kind = state.filter === "all"
+        ? "emails"
+        : (FILTER_COPY[state.filter] || FILTER_COPY.all).button.replace("Copy ", "") + " emails";
+      const message = "Copied " + rows.length + " " + kind;
+      const query = $("search").value.trim();
+      const api = window.pywebview && window.pywebview.api;
+      if (api && api.copy_category && !query) {
+        try {
+          const res = await api.copy_category(state.filter);
+          if (res && res.ok) {
+            toast(message);
+            return true;
+          }
+        } catch (err) {
+          /* fall through to copy_text */
+        }
+      }
+      return copyText(rows.map((row) => row.email).join("\n"), message);
     }
 
     function escapeHtml(value) {
@@ -684,14 +721,23 @@
       };
       $("exportView").onclick = async () => {
         const rows = visibleRows();
-        if (!rows.length) return toast("There are no rows in the current view.");
-        const res = await api.export_rows(rows);
-        if (res.ok) toast("Saved " + res.count + " rows");
+        if (!rows.length) return toast("Nothing to export", "error");
+        try {
+          const res = await api.export_rows(rows);
+          if (res && res.ok) toast("Exported " + res.count + " rows");
+          else toast(res && res.message ? res.message : "Could not export", "error");
+        } catch (err) {
+          toast("Could not export", "error");
+        }
       };
       $("exportAll").onclick = async () => {
-        const res = await api.export_all($("outputDir").value);
-        if (!res.ok) return toast(res.message || "Nothing to export");
-        toast("Saved CSV files in " + res.path);
+        try {
+          const res = await api.export_all($("outputDir").value);
+          if (res && res.ok) toast("Exported all results");
+          else toast(res && res.message ? res.message : "Nothing to export", "error");
+        } catch (err) {
+          toast("Could not export", "error");
+        }
       };
     });
 

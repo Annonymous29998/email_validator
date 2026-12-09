@@ -35,14 +35,50 @@ def default_output_dir() -> Path:
     return path
 
 
+def _copy_windows(text: str) -> None:
+    import ctypes
+
+    payload = text.encode("utf-16-le") + b"\x00\x00"
+    user32 = ctypes.windll.user32
+    kernel32 = ctypes.windll.kernel32
+    if not user32.OpenClipboard(None):
+        raise RuntimeError("Could not open the clipboard")
+    try:
+        user32.EmptyClipboard()
+        handle = kernel32.GlobalAlloc(0x0002, len(payload))
+        if not handle:
+            raise RuntimeError("Could not allocate clipboard memory")
+        locked = kernel32.GlobalLock(handle)
+        ctypes.memmove(locked, payload, len(payload))
+        kernel32.GlobalUnlock(handle)
+        if not user32.SetClipboardData(13, handle):
+            kernel32.GlobalFree(handle)
+            raise RuntimeError("Could not set clipboard data")
+    finally:
+        user32.CloseClipboard()
+
+
 def copy_to_clipboard(text: str) -> None:
     encoded = text.encode("utf-8")
     if sys.platform == "darwin":
         subprocess.run(["pbcopy"], input=encoded, check=True)
         return
     if sys.platform == "win32":
-        subprocess.run(["clip"], input=encoded, check=True)
-        return
+        try:
+            _copy_windows(text)
+            return
+        except Exception:
+            flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+            subprocess.run(
+                ["powershell", "-NoProfile", "-STA", "-Command", "$input | Set-Clipboard"],
+                input=text,
+                text=True,
+                encoding="utf-8",
+                check=True,
+                timeout=15,
+                creationflags=flags,
+            )
+            return
     for command in (["xclip", "-selection", "clipboard"], ["xsel", "--clipboard", "--input"]):
         try:
             subprocess.run(command, input=encoded, check=True)
@@ -191,7 +227,7 @@ class Api:
         try:
             copy_to_clipboard(text)
         except Exception as exc:
-            return {"ok": True, "count": text.count("\n") + 1, "text": text, "clipboard": False, "message": str(exc)}
+            return {"ok": False, "count": text.count("\n") + 1, "text": text, "clipboard": False, "message": str(exc)}
         return {"ok": True, "count": text.count("\n") + 1, "text": text, "clipboard": True}
 
     def copy_category(self, category: str) -> Dict[str, Any]:

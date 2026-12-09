@@ -67,7 +67,6 @@ class ApiPathTests(unittest.TestCase):
             CheckResult("hid@gmail.com", "Unknown", "unknown"),
         ]
         all_copy = self.api.copy_category("all")
-        self.assertTrue(all_copy["ok"])
         self.assertEqual(all_copy["count"], 4)
         self.assertIn("ok@example.com", all_copy["text"])
         valid_copy = self.api.copy_category("valid")
@@ -102,6 +101,7 @@ class UiContractTests(unittest.TestCase):
         self.assertIn(">Status<", html)
         self.assertIn(">Format<", html)
         self.assertIn(">MX<", html)
+        self.assertIn('id="toast"', html)
         self.assertIn("Documents", Path(__file__).with_name("app.py").read_text(encoding="utf-8"))
         self.assertIn("EmailValidator", Path(__file__).with_name("app.py").read_text(encoding="utf-8"))
 
