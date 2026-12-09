@@ -224,9 +224,39 @@
     .toast.error {
       background: #e11d48;
     }
+    .boot {
+      position: fixed;
+      inset: 0;
+      z-index: 10000;
+      background: #0b1220;
+      color: #e8eefc;
+      display: grid;
+      place-items: center;
+      text-align: center;
+      font-weight: 700;
+    }
+    .boot.hidden { display: none; }
+    .boot .mark {
+      width: 56px;
+      height: 56px;
+      border-radius: 16px;
+      background: var(--accent);
+      display: grid;
+      place-items: center;
+      font-size: 28px;
+      margin: 0 auto 12px;
+    }
+    .boot p { margin: 0; color: var(--muted); font-weight: 500; }
   </style>
 </head>
 <body>
+  <div id="boot" class="boot">
+    <div>
+      <div class="mark">@</div>
+      Email Validator
+      <p>Starting…</p>
+    </div>
+  </div>
   <div class="app">
     <header>
       <div class="logo">@</div>
@@ -364,6 +394,11 @@
     };
 
     const $ = (id) => document.getElementById(id);
+    const hideBoot = () => {
+      const boot = $("boot");
+      if (boot) boot.classList.add("hidden");
+    };
+    window.addEventListener("DOMContentLoaded", hideBoot);
     let toastTimer = null;
     const toast = (message, kind) => {
       const el = $("toast");
@@ -682,6 +717,7 @@
     }
 
     window.addEventListener("pywebviewready", async () => {
+      hideBoot();
       const api = await waitApi();
       const ready = await api.ready();
       $("outputDir").value = ready.outputDir;

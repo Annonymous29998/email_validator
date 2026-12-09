@@ -37,6 +37,30 @@ def draw_icon(size: int = 256) -> Image.Image:
     return image
 
 
+def draw_splash(width: int = 640, height: int = 360) -> Image.Image:
+    image = Image.new("RGBA", (width, height), (11, 18, 32, 255))
+    draw = ImageDraw.Draw(image)
+    icon = draw_icon(96)
+    image.alpha_composite(icon, ((width - 96) // 2, 88))
+    try:
+        title_font = ImageFont.truetype("Arial Bold.ttf", 28)
+        sub_font = ImageFont.truetype("Arial.ttf", 16)
+    except OSError:
+        try:
+            title_font = ImageFont.truetype("/System/Library/Fonts/Supplemental/Arial Bold.ttf", 28)
+            sub_font = ImageFont.truetype("/System/Library/Fonts/Supplemental/Arial.ttf", 16)
+        except OSError:
+            title_font = ImageFont.load_default()
+            sub_font = title_font
+    title = "Email Validator"
+    sub = "Starting…"
+    tb = draw.textbbox((0, 0), title, font=title_font)
+    sb = draw.textbbox((0, 0), sub, font=sub_font)
+    draw.text(((width - (tb[2] - tb[0])) / 2, 210), title, fill=(232, 238, 252, 255), font=title_font)
+    draw.text(((width - (sb[2] - sb[0])) / 2, 250), sub, fill=(147, 164, 195, 255), font=sub_font)
+    return image
+
+
 def write_icns(png_path: Path) -> None:
     if sys.platform != "darwin":
         return
@@ -80,8 +104,10 @@ def main() -> None:
         ICO,
         sizes=[(16, 16), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)],
     )
+    splash = ROOT / "splash.png"
+    draw_splash().save(splash)
     write_icns(PNG)
-    print(f"Wrote {PNG} and {ICO}")
+    print(f"Wrote {PNG}, {ICO}, and {splash}")
 
 
 if __name__ == "__main__":

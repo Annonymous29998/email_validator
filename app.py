@@ -298,6 +298,18 @@ class Api:
         self._js("onResult", result_payload(result, done, total))
 
 
+def close_splash() -> None:
+    if not getattr(sys, "frozen", False):
+        return
+    try:
+        import pyi_splash
+
+        pyi_splash.update_text("Starting Email Validator…")
+        pyi_splash.close()
+    except Exception:
+        return
+
+
 def main() -> int:
     api = Api()
     window = webview.create_window(
@@ -311,7 +323,12 @@ def main() -> int:
         text_select=True,
     )
     api.window = window
+    try:
+        window.events.loaded += close_splash
+    except Exception:
+        pass
     webview.start()
+    close_splash()
     return 0
 
 

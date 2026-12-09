@@ -31,6 +31,7 @@ else:
 
 icon = str(icon_icns if sys.platform == "darwin" and icon_icns.exists() else icon_ico)
 icon_arg = icon if Path(icon).exists() else None
+splash_png = project / "assets" / "splash.png"
 
 a = Analysis(
     ["app.py"],
@@ -47,11 +48,23 @@ a = Analysis(
 pyz = PYZ(a.pure)
 
 if sys.platform == "win32":
+    splash = None
+    if splash_png.exists():
+        splash = Splash(
+            str(splash_png),
+            binaries=a.binaries,
+            datas=a.datas,
+            text_pos=None,
+            always_on_top=True,
+        )
+    exe_args = [pyz, a.scripts]
+    if splash is not None:
+        exe_args.append(splash)
+    exe_args.extend([a.binaries, a.datas])
+    if splash is not None:
+        exe_args.append(splash.binaries)
     exe = EXE(
-        pyz,
-        a.scripts,
-        a.binaries,
-        a.datas,
+        *exe_args,
         [],
         name="EmailValidator",
         debug=False,
