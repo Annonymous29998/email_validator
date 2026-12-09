@@ -46,6 +46,7 @@ class ApiPathTests(unittest.TestCase):
             for name in EXPORT_FILENAMES.values():
                 self.assertTrue((Path(tmp) / name).exists(), name)
             all_text = (Path(tmp) / EXPORT_FILENAMES["all"]).read_text(encoding="utf-8")
+            self.assertIn("Email,Domain,Status,Reason,Format,MX", all_text)
             self.assertIn("ok@example.com", all_text)
             valid_text = (Path(tmp) / EXPORT_FILENAMES["valid"]).read_text(encoding="utf-8")
             self.assertIn("ok@example.com", valid_text)
@@ -90,6 +91,10 @@ class UiContractTests(unittest.TestCase):
             self.assertIn(f'id="{control_id}"', html, control_id)
         self.assertIn("Copy all", html)
         self.assertIn("Copy valid", html)
+        self.assertIn(">Reason<", html)
+        self.assertIn(">Status<", html)
+        self.assertIn(">Format<", html)
+        self.assertIn(">MX<", html)
         self.assertIn("Documents", Path(__file__).with_name("app.py").read_text(encoding="utf-8"))
         self.assertIn("EmailValidator", Path(__file__).with_name("app.py").read_text(encoding="utf-8"))
 

@@ -57,6 +57,10 @@ def result_payload(result: CheckResult, done: int, total: int) -> Dict[str, Any]
         "email": result.email,
         "status": result.status,
         "category": result.category,
+        "reason": result.reason,
+        "domain": result.domain,
+        "formatOk": result.format_ok,
+        "mxOk": result.mx_ok,
         "done": done,
         "total": total,
     }
@@ -146,7 +150,18 @@ class Api:
         if not selected:
             return {"ok": False, "cancelled": True}
         path = Path(selected if isinstance(selected, str) else selected[0])
-        results = [CheckResult(row["email"], row["status"], row["category"]) for row in rows]
+        results = [
+            CheckResult(
+                email=row["email"],
+                status=row.get("status", ""),
+                category=row.get("category", "unknown"),
+                reason=row.get("reason", ""),
+                domain=row.get("domain", ""),
+                format_ok=row.get("formatOk"),
+                mx_ok=row.get("mxOk"),
+            )
+            for row in rows
+        ]
         save_to_csv(results, path, quiet=True)
         return {"ok": True, "path": str(path), "count": len(results)}
 

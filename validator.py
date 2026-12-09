@@ -57,11 +57,23 @@ EXPORT_FILENAMES = {
 }
 
 
+STATUS_LABELS = {
+    "valid": "Valid",
+    "catch_all": "Catch-all",
+    "invalid": "Invalid",
+    "unknown": "Unknown",
+}
+
+
 @dataclass(frozen=True)
 class CheckResult:
     email: str
     status: str
     category: str  # valid | catch_all | invalid | unknown
+    reason: str = ""
+    domain: str = ""
+    format_ok: Optional[bool] = None
+    mx_ok: Optional[bool] = None
 
 
 @dataclass
@@ -71,16 +83,67 @@ class DomainInfo:
     error: Optional[str] = None
 
 
-def is_valid_email_format(email: str) -> bool:
-    """Reject addresses that cannot be a mailbox before touching the network."""
-    if not email or len(email) > 254 or email.count("@") != 1:
-        return False
+def email_domain(email: str) -> str:
+    if "@" not in email:
+        return ""
+    return email.rsplit("@", 1)[1].lower()
+
+
+def make_result(
+    email: str,
+    category: str,
+    reason: str,
+    format_ok: Optional[bool] = None,
+    mx_ok: Optional[bool] = None,
+) -> CheckResult:
+    return CheckResult(
+        email=email,
+        status=STATUS_LABELS[category],
+        category=category,
+        reason=reason,
+        domain=email_domain(email),
+        format_ok=format_ok,
+        mx_ok=mx_ok,
+    )
+
+
+def check_format(email: str) -> Tuple[bool, str]:
+    """Return (ok, reason) using the same style of format reasons as EmailFilter."""
+    if not email:
+        return False, "Empty address"
+    if "@" not in email:
+        return False, "Missing @ symbol"
+    if email.count("@") != 1:
+        return False, "Multiple @ symbols"
+    if len(email) > 254:
+        return False, "Email too long"
     local, domain = email.split("@", 1)
-    if not local or not domain or len(local) > 64:
-        return False
-    if ".." in local or ".." in domain or local.startswith(".") or local.endswith("."):
-        return False
-    return bool(EMAIL_RE.match(email))
+    if not local:
+        return False, "Empty local part"
+    if len(local) > 64:
+        return False, "Local part too long"
+    if local.startswith(".") or local.endswith("."):
+        return False, "Leading/trailing dot"
+    if ".." in local:
+        return False, "Double dot in address"
+    if not re.match(r"^[a-zA-Z0-9._%+-]+$", local):
+        return False, "Invalid local characters"
+    if not domain:
+        return False, "Empty domain"
+    if ".." in domain:
+        return False, "Double dot in domain"
+    if "." not in domain:
+        return False, "Missing TLD"
+    tld = domain.rsplit(".", 1)[-1]
+    if len(tld) < 2 or not tld.isalpha():
+        return False, "TLD too short"
+    if not EMAIL_RE.match(email):
+        return False, "Invalid domain characters"
+    return True, "Valid format"
+
+
+def is_valid_email_format(email: str) -> bool:
+    return check_format(email)[0]
 
 
 def normalize_email(email: str) -> str:
@@ -122,12 +185,12 @@ def describe_probe_error(err: Optional[str]) -> str:
     text = (err or "could not reach mail server").strip()
     lower = text.lower()
     if any(token in lower for token in ("refused", "10061", "errno 61", "10013", "permission denied", "blocked")):
-        return "Unknown - could not reach mail server (port 25 may be blocked by your network)"
+        return "Could not reach mail server (port 25 may be blocked by your network)"
     if "timed out" in lower or "timeout" in lower:
-        return "Unknown - mail server timed out"
+        return "Mail server timed out"
     if "disconnected" in lower:
-        return "Unknown - server disconnected"
-    return f"Unknown - {text}"
+        return "Mail server disconnected"
+    return text or "Could not reach mail server"
 
 
 def emails_for_category(results: Iterable[CheckResult], category: str) -> List[str]:
@@ -264,49 +327,86 @@ class EmailValidator:
 
     def check_email(self, email: str) -> CheckResult:
         email = normalize_email(email)
-        if not is_valid_email_format(email):
-            return CheckResult(email, "Invalid - bad format", "invalid")
+        format_ok, format_reason = check_format(email)
+        if not format_ok:
+            return make_result(email, "invalid", format_reason, format_ok=False, mx_ok=False)
 
         domain = email.split("@", 1)[1]
         with self._lock_for(domain):
             info = self.get_domain_info(domain)
             if not info.mx_hosts:
-                status = info.error or "Invalid - domain not found"
-                category = "unknown" if status.startswith("Unknown") else "invalid"
-                return CheckResult(email, status, category)
+                error = info.error or "Invalid - domain not found"
+                if error.startswith("Unknown"):
+                    reason = "DNS check timed out" if "timeout" in error.lower() else "DNS lookup failed"
+                    return make_result(email, "unknown", reason, format_ok=True, mx_ok=None)
+                return make_result(email, "invalid", "No mail server found", format_ok=True, mx_ok=False)
 
             need_catch_all = info.is_catch_all is None
             code, catch_all, err = self.probe_mailbox(email, domain, info.mx_hosts, need_catch_all)
             self._remember_catch_all(domain, catch_all)
 
             if code is None:
-                return CheckResult(email, describe_probe_error(err), "unknown")
+                return make_result(email, "unknown", describe_probe_error(err), format_ok=True, mx_ok=None)
 
             kind = classify_rcpt_code(code)
             opaque = is_opaque_provider(domain)
             if kind == "temp":
-                return CheckResult(email, f"Unknown - temporary SMTP {code}", "unknown")
+                return make_result(
+                    email,
+                    "unknown",
+                    f"Mail server returned a temporary error ({code})",
+                    format_ok=True,
+                    mx_ok=True,
+                )
             if kind == "reject":
                 if opaque:
-                    return CheckResult(
+                    return make_result(
                         email,
-                        "Unknown - provider does not confirm whether this mailbox exists",
                         "unknown",
+                        "Provider does not confirm whether this mailbox exists",
+                        format_ok=True,
+                        mx_ok=True,
                     )
-                return CheckResult(email, f"Invalid - username rejected ({code})", "invalid")
+                return make_result(
+                    email,
+                    "invalid",
+                    f"Mail server rejected this username ({code})",
+                    format_ok=True,
+                    mx_ok=True,
+                )
 
             is_catch_all = info.is_catch_all
             if is_catch_all is True:
-                return CheckResult(email, "Uncertain - domain is catch-all", "catch_all")
-            if opaque:
-                return CheckResult(
+                return make_result(
                     email,
-                    "Unknown - provider does not confirm whether this mailbox exists",
+                    "catch_all",
+                    "Domain accepts all addresses (catch-all)",
+                    format_ok=True,
+                    mx_ok=True,
+                )
+            if opaque:
+                return make_result(
+                    email,
                     "unknown",
+                    "Provider does not confirm whether this mailbox exists",
+                    format_ok=True,
+                    mx_ok=True,
                 )
             if is_catch_all is False:
-                return CheckResult(email, "Valid - username likely exists", "valid")
-            return CheckResult(email, "Unknown - catch-all could not be confirmed", "unknown")
+                return make_result(
+                    email,
+                    "valid",
+                    "Mailbox accepted; fake address was rejected",
+                    format_ok=True,
+                    mx_ok=True,
+                )
+            return make_result(
+                email,
+                "unknown",
+                "Mailbox accepted, but catch-all could not be confirmed",
+                format_ok=True,
+                mx_ok=True,
+            )
 
 
 def parse_email_text(text: str) -> List[str]:
@@ -346,8 +446,18 @@ def save_to_csv(rows: Iterable[CheckResult], filename: Path, quiet: bool = False
     filename.parent.mkdir(parents=True, exist_ok=True)
     with filename.open("w", newline="", encoding="utf-8") as handle:
         writer = csv.writer(handle)
-        writer.writerow(["Email", "Status"])
-        writer.writerows((row.email, row.status) for row in rows)
+        writer.writerow(["Email", "Domain", "Status", "Reason", "Format", "MX"])
+        writer.writerows(
+            (
+                row.email,
+                row.domain,
+                row.status,
+                row.reason,
+                "Pass" if row.format_ok else ("Fail" if row.format_ok is False else "—"),
+                "Pass" if row.mx_ok else ("Fail" if row.mx_ok is False else "—"),
+            )
+            for row in rows
+        )
     if not quiet:
         if rows:
             print(f"Saved {len(rows)} emails to {filename}")
@@ -393,12 +503,12 @@ def validate_email_list(
             try:
                 result = future.result()
             except Exception as exc:
-                result = CheckResult(email, f"Unknown - error: {exc}", "unknown")
+                result = make_result(email, "unknown", f"Unexpected error: {exc}")
             buckets[result.category].append(result)
             if on_result is not None:
                 on_result(result, done, total)
             else:
-                print(f"[{done}/{total}] {result.email}: {result.status}")
+                print(f"[{done}/{total}] {result.email}: {result.status} — {result.reason}")
     finally:
         executor.shutdown(wait=False, cancel_futures=True)
 

@@ -63,8 +63,33 @@
       border-bottom: 1px solid var(--line);
     }
     .table-bar strong { font-size: 13px; }
-    th.narrow, td.narrow { width: 72px; text-align: right; }
-    .row-copy { width: auto; padding: 5px 8px; font-size: 11px; }
+    th.narrow, td.narrow { width: 44px; text-align: center; }
+    .row-copy { width: auto; padding: 4px 7px; font-size: 11px; }
+    .email-cell { display: flex; align-items: center; gap: 8px; }
+    .email-cell span { word-break: break-all; }
+    .domain-cell { color: var(--muted); font-size: 12px; }
+    .chk { color: var(--valid); font-weight: 700; }
+    .crs { color: var(--invalid); font-weight: 700; }
+    .dsh { color: var(--muted); }
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      border-radius: 999px;
+      padding: 4px 10px;
+      font-size: 12px;
+      font-weight: 700;
+    }
+    .badge .dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+    .badge.valid { background: rgba(52, 211, 153, 0.12); color: var(--valid); }
+    .badge.catch_all { background: rgba(251, 191, 36, 0.12); color: var(--catch); }
+    .badge.invalid { background: rgba(251, 113, 133, 0.12); color: var(--invalid); }
+    .badge.unknown { background: rgba(125, 211, 252, 0.12); color: var(--unknown); }
+    .reason-cell { font-size: 13px; max-width: 280px; }
+    .reason-cell.valid { color: var(--valid); }
+    .reason-cell.catch_all { color: var(--catch); }
+    .reason-cell.invalid { color: var(--invalid); }
+    .reason-cell.unknown { color: var(--unknown); }
     .note {
       margin: 0 20px 0;
       color: var(--muted);
@@ -277,9 +302,13 @@
           <table>
             <thead>
               <tr>
+                <th>#</th>
                 <th>Email</th>
-                <th>Result</th>
-                <th class="narrow">Copy</th>
+                <th>Domain</th>
+                <th>Format</th>
+                <th>MX</th>
+                <th>Status</th>
+                <th>Reason</th>
               </tr>
             </thead>
             <tbody id="rows"></tbody>
@@ -355,18 +384,37 @@
       const query = $("search").value.trim().toLowerCase();
       return state.results.filter((row) => {
         const catOk = state.filter === "all" || row.category === state.filter;
-        const searchOk = !query || row.email.toLowerCase().includes(query) || row.status.toLowerCase().includes(query);
+        const searchOk = !query
+          || row.email.toLowerCase().includes(query)
+          || (row.domain || "").toLowerCase().includes(query)
+          || (row.status || "").toLowerCase().includes(query)
+          || (row.reason || "").toLowerCase().includes(query);
         return catOk && searchOk;
       });
     }
 
+    function mark(ok) {
+      if (ok === true) return '<span class="chk">✓</span>';
+      if (ok === false) return '<span class="crs">✗</span>';
+      return '<span class="dsh">—</span>';
+    }
+
     function render() {
       const rows = visibleRows();
-      $("rows").innerHTML = rows.map((row) =>
+      $("rows").innerHTML = rows.map((row, index) =>
         `<tr>
-          <td>${escapeHtml(row.email)}</td>
-          <td class="${row.category}">${escapeHtml(row.status)}</td>
-          <td class="narrow"><button class="ghost row-copy" type="button" data-email="${escapeHtml(row.email)}">Copy</button></td>
+          <td class="domain-cell">${index + 1}</td>
+          <td>
+            <div class="email-cell">
+              <span>${escapeHtml(row.email)}</span>
+              <button class="ghost row-copy" type="button" data-email="${escapeHtml(row.email)}">Copy</button>
+            </div>
+          </td>
+          <td class="domain-cell">${escapeHtml(row.domain || "")}</td>
+          <td>${mark(row.formatOk)}</td>
+          <td>${mark(row.mxOk)}</td>
+          <td><span class="badge ${row.category}"><span class="dot"></span>${escapeHtml(row.status || "")}</span></td>
+          <td class="reason-cell ${row.category}">${escapeHtml(row.reason || row.status || "")}</td>
         </tr>`
       ).join("");
       $("empty").style.display = rows.length ? "none" : "block";
@@ -496,11 +544,11 @@
           choose_folder: async () => ({ ok: true, path: "/tmp/EmailValidator-out" }),
           start: async (settings) => {
             window.__settings = settings;
-            const rows = [
-              { email: "ok@company.com", status: "Valid - username likely exists", category: "valid" },
-              { email: "a@gmail.com", status: "Unknown - provider hides mailbox", category: "unknown" },
-              { email: "bad@nope.test", status: "Invalid - domain not found", category: "invalid" },
-              { email: "all@catch.com", status: "Uncertain - domain is catch-all", category: "catch_all" }
+              const rows = [
+              { email: "ok@company.com", domain: "company.com", status: "Valid", category: "valid", reason: "Mailbox accepted; fake address was rejected", formatOk: true, mxOk: true },
+              { email: "a@gmail.com", domain: "gmail.com", status: "Unknown", category: "unknown", reason: "Provider does not confirm whether this mailbox exists", formatOk: true, mxOk: true },
+              { email: "bad@nope.test", domain: "nope.test", status: "Invalid", category: "invalid", reason: "No mail server found", formatOk: true, mxOk: false },
+              { email: "all@catch.com", domain: "catch.com", status: "Catch-all", category: "catch_all", reason: "Domain accepts all addresses (catch-all)", formatOk: true, mxOk: true }
             ];
             rows.forEach((row, index) => window.app.onResult({ ...row, done: index + 1, total: rows.length }));
             window.app.onDone({ cancelled: false, count: 4, autosave: true, outputDir: settings.outputDir });

@@ -6,6 +6,7 @@ from validator import (
     CheckResult,
     DomainInfo,
     EmailValidator,
+    check_format,
     classify_rcpt_code,
     describe_probe_error,
     emails_for_category,
@@ -31,6 +32,12 @@ class FormatTests(unittest.TestCase):
         self.assertFalse(is_valid_email_format("user.@example.com"))
         self.assertFalse(is_valid_email_format("user..name@example.com"))
         self.assertFalse(is_valid_email_format("user@example..com"))
+
+    def test_format_reasons(self):
+        self.assertEqual(check_format("not-an-email")[1], "Missing @ symbol")
+        self.assertEqual(check_format("user@domain")[1], "Missing TLD")
+        self.assertEqual(check_format(".user@example.com")[1], "Leading/trailing dot")
+        self.assertEqual(check_format("user..name@example.com")[1], "Double dot in address")
 
 
 class NormalizeTests(unittest.TestCase):
@@ -103,6 +110,8 @@ class HonestyTests(unittest.TestCase):
         validator.probe_mailbox = lambda *_args, **_kwargs: (250, False, None)
         result = validator.check_email("person@example.com")
         self.assertEqual(result.category, "valid")
+        self.assertEqual(result.status, "Valid")
+        self.assertEqual(result.reason, "Mailbox accepted; fake address was rejected")
 
     def test_copy_helper_follows_tabs(self):
         rows = [
