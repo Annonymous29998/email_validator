@@ -1,0 +1,193 @@
+#!/usr/bin/env python3
+"""Desktop app for bulk email validation."""
+
+from __future__ import annotations
+
+import json
+import sys
+import threading
+from pathlib import Path
+from typing import Any, Dict, List, Optional
+
+import webview
+
+from validator import CheckResult, parse_email_text, save_to_csv, validate_email_list
+
+CATEGORIES = ("valid", "catch_all", "invalid", "unknown")
+
+
+def resource_path(*parts: str) -> Path:
+    base = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
+    return base.joinpath(*parts)
+
+
+def default_output_dir() -> Path:
+    path = Path.home() / "Documents" / "EmailValidator"
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def result_payload(result: CheckResult, done: int, total: int) -> Dict[str, Any]:
+    return {
+        "email": result.email,
+        "status": result.status,
+        "category": result.category,
+        "done": done,
+        "total": total,
+    }
+
+
+class Api:
+    def __init__(self) -> None:
+        self.window: Optional[webview.Window] = None
+        self.emails: List[str] = []
+        self.results: List[CheckResult] = []
+        self.cancel_event: Optional[threading.Event] = None
+        self.running = False
+        self._lock = threading.Lock()
+
+    def _js(self, function: str, payload: Any) -> None:
+        if self.window is None:
+            return
+        body = json.dumps(payload)
+        self.window.evaluate_js(f"window.app.{function}({body})")
+
+    def ready(self) -> Dict[str, str]:
+        return {"outputDir": str(default_output_dir())}
+
+    def load_text(self, text: str) -> Dict[str, Any]:
+        emails = parse_email_text(text or "")
+        self.emails = emails
+        return {
+            "ok": bool(emails),
+            "count": len(emails),
+            "preview": emails[:8],
+            "message": None if emails else "I could not find any email addresses in that list.",
+        }
+
+    def choose_file(self) -> Dict[str, Any]:
+        if self.window is None:
+            return {"ok": False, "message": "Window is not ready yet."}
+        selected = self.window.create_file_dialog(
+            webview.OPEN_DIALOG,
+            file_types=("Email lists (*.txt;*.csv;*.tsv)", "All files (*.*)"),
+        )
+        if not selected:
+            return {"ok": False, "cancelled": True}
+        path = Path(selected[0])
+        try:
+            payload = self.load_text(path.read_text(encoding="utf-8"))
+        except OSError as exc:
+            return {"ok": False, "message": f"Could not read file: {exc}"}
+        payload["path"] = str(path)
+        payload["source"] = path.name
+        return payload
+
+    def choose_folder(self) -> Dict[str, Any]:
+        if self.window is None:
+            return {"ok": False}
+        selected = self.window.create_file_dialog(webview.FOLDER_DIALOG)
+        if not selected:
+            return {"ok": False, "cancelled": True}
+        return {"ok": True, "path": selected[0]}
+
+    def start(self, settings: Dict[str, Any]) -> Dict[str, Any]:
+        with self._lock:
+            if self.running:
+                return {"ok": False, "message": "A check is already running."}
+            if not self.emails:
+                return {"ok": False, "message": "Load a list of emails first."}
+            self.running = True
+            self.results = []
+            self.cancel_event = threading.Event()
+
+        thread = threading.Thread(target=self._run, args=(dict(settings), list(self.emails)), daemon=True)
+        thread.start()
+        return {"ok": True, "count": len(self.emails)}
+
+    def stop(self) -> Dict[str, str]:
+        if self.cancel_event is not None:
+            self.cancel_event.set()
+        return {"ok": True}
+
+    def export_rows(self, rows: List[Dict[str, str]]) -> Dict[str, Any]:
+        if self.window is None:
+            return {"ok": False}
+        selected = self.window.create_file_dialog(
+            webview.SAVE_DIALOG,
+            save_filename="email_results.csv",
+            file_types=("CSV (*.csv)",),
+        )
+        if not selected:
+            return {"ok": False, "cancelled": True}
+        path = Path(selected if isinstance(selected, str) else selected[0])
+        results = [CheckResult(row["email"], row["status"], row["category"]) for row in rows]
+        save_to_csv(results, path, quiet=True)
+        return {"ok": True, "path": str(path), "count": len(results)}
+
+    def export_all(self, output_dir: str) -> Dict[str, Any]:
+        if not self.results:
+            return {"ok": False, "message": "Run a check first, then export."}
+        folder = Path(output_dir.strip() or default_output_dir())
+        grouped = {key: [row for row in self.results if row.category == key] for key in CATEGORIES}
+        save_to_csv(self.results, folder / "all_results.csv", quiet=True)
+        save_to_csv(grouped["valid"], folder / "valid_emails.csv", quiet=True)
+        save_to_csv(grouped["catch_all"], folder / "catch_all_emails.csv", quiet=True)
+        save_to_csv(grouped["invalid"], folder / "invalid_emails.csv", quiet=True)
+        save_to_csv(grouped["unknown"], folder / "unknown_emails.csv", quiet=True)
+        return {"ok": True, "path": str(folder), "count": len(self.results)}
+
+    def _run(self, settings: Dict[str, Any], emails: List[str]) -> None:
+        output_dir = str(settings.get("outputDir") or default_output_dir())
+        autosave = bool(settings.get("autosave", True))
+        try:
+            validate_email_list(
+                emails,
+                max_workers=max(1, int(settings.get("workers", 8))),
+                timeout=max(1, int(settings.get("timeout", 10))),
+                delay=max(0.0, float(settings.get("delay", 0.2))),
+                output_dir=output_dir,
+                write_csv=autosave,
+                on_result=self._on_result,
+                cancel_event=self.cancel_event,
+            )
+            cancelled = self.cancel_event is not None and self.cancel_event.is_set()
+            self._js(
+                "onDone",
+                {
+                    "cancelled": cancelled,
+                    "count": len(self.results),
+                    "autosave": autosave,
+                    "outputDir": output_dir,
+                },
+            )
+        except Exception as exc:
+            self._js("onError", {"message": str(exc)})
+        finally:
+            with self._lock:
+                self.running = False
+
+    def _on_result(self, result: CheckResult, done: int, total: int) -> None:
+        self.results.append(result)
+        self._js("onResult", result_payload(result, done, total))
+
+
+def main() -> int:
+    api = Api()
+    window = webview.create_window(
+        "Email Validator",
+        url=resource_path("web", "index.html").as_uri(),
+        js_api=api,
+        width=1180,
+        height=760,
+        min_size=(960, 640),
+        background_color="#0b1220",
+        text_select=True,
+    )
+    api.window = window
+    webview.start()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

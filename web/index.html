@@ -1,0 +1,447 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Email Validator</title>
+  <style>
+    :root {
+      --bg: #0b1220;
+      --panel: #101a2e;
+      --card: #162033;
+      --line: #243044;
+      --text: #e8eefc;
+      --muted: #93a4c3;
+      --accent: #3b82f6;
+      --accent-2: #1d4ed8;
+      --valid: #34d399;
+      --catch: #fbbf24;
+      --invalid: #fb7185;
+      --unknown: #7dd3fc;
+      --shadow: 0 10px 30px rgba(0, 0, 0, 0.25);
+    }
+    * { box-sizing: border-box; }
+    html, body { height: 100%; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font: 14px/1.45 "Segoe UI", "Helvetica Neue", sans-serif;
+    }
+    .app {
+      height: 100%;
+      display: grid;
+      grid-template-rows: auto 1fr;
+    }
+    header {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      padding: 18px 24px;
+      border-bottom: 1px solid var(--line);
+      background: #0e1628;
+    }
+    .logo {
+      width: 42px;
+      height: 42px;
+      border-radius: 12px;
+      background: var(--accent);
+      display: grid;
+      place-items: center;
+      font-size: 22px;
+      font-weight: 700;
+    }
+    header h1 { margin: 0; font-size: 20px; }
+    header p { margin: 2px 0 0; color: var(--muted); }
+    .layout {
+      display: grid;
+      grid-template-columns: 360px 1fr;
+      min-height: 0;
+    }
+    aside {
+      border-right: 1px solid var(--line);
+      background: var(--panel);
+      padding: 20px;
+      overflow: auto;
+    }
+    h2 { margin: 0 0 8px; font-size: 14px; }
+    .hint { color: var(--muted); margin: 0 0 12px; font-size: 12px; }
+    .tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 12px; }
+    .tab, button, .chip {
+      border: 0;
+      cursor: pointer;
+      font: inherit;
+    }
+    .tab, .ghost, .chip {
+      background: #1a2740;
+      color: var(--text);
+      border-radius: 10px;
+      padding: 9px 12px;
+    }
+    .tab.active, .chip.active { background: var(--accent); }
+    .file-box, .card {
+      background: var(--card);
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      padding: 14px;
+    }
+    .path {
+      color: var(--muted);
+      font-size: 12px;
+      word-break: break-all;
+      min-height: 32px;
+      margin-bottom: 10px;
+    }
+    .primary, .danger, .ghost, .tab {
+      width: 100%;
+    }
+    .primary {
+      background: var(--accent);
+      color: white;
+      border-radius: 10px;
+      padding: 12px 14px;
+      font-weight: 700;
+    }
+    .primary:hover { background: var(--accent-2); }
+    .primary:disabled, .danger:disabled { opacity: 0.45; cursor: not-allowed; }
+    .danger {
+      background: #334155;
+      color: white;
+      border-radius: 10px;
+      padding: 12px 14px;
+      font-weight: 700;
+    }
+    textarea, input[type="text"] {
+      width: 100%;
+      border: 1px solid var(--line);
+      background: #0f172a;
+      color: var(--text);
+      border-radius: 10px;
+      padding: 10px 12px;
+      font: inherit;
+    }
+    textarea { height: 120px; resize: vertical; }
+    .hidden { display: none; }
+    .loaded { color: #93c5fd; margin: 10px 0 18px; }
+    .setting { margin-bottom: 12px; }
+    .setting-top { display: flex; justify-content: space-between; font-weight: 700; }
+    .setting input[type="range"] { width: 100%; accent-color: var(--accent); }
+    .row { display: grid; grid-template-columns: 1fr auto; gap: 8px; }
+    .check { display: flex; gap: 8px; align-items: center; color: var(--muted); margin-top: 8px; }
+    .actions { display: grid; grid-template-columns: 1.4fr 1fr; gap: 8px; margin-top: 8px; }
+    main { padding: 20px; overflow: auto; min-width: 0; }
+    .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
+    .stat { padding: 14px; }
+    .stat span { color: var(--muted); font-size: 12px; }
+    .stat strong { display: block; font-size: 28px; margin-top: 4px; }
+    .valid { color: var(--valid); }
+    .catch_all { color: var(--catch); }
+    .invalid { color: var(--invalid); }
+    .unknown { color: var(--unknown); }
+    .progress-wrap { margin: 14px 0; }
+    progress { width: 100%; height: 12px; accent-color: var(--accent); }
+    .toolbar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 8px 0 12px; }
+    .chips { display: flex; gap: 6px; flex-wrap: wrap; }
+    .chip { padding: 8px 10px; }
+    .grow { flex: 1; min-width: 180px; }
+    table { width: 100%; border-collapse: collapse; }
+    th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--line); }
+    th { color: var(--muted); font-size: 12px; }
+    tbody tr:hover { background: #1b2944; }
+    .empty {
+      text-align: center;
+      color: var(--muted);
+      padding: 48px 12px;
+    }
+    .toast {
+      position: fixed;
+      right: 20px;
+      bottom: 20px;
+      background: #0f172a;
+      border: 1px solid var(--line);
+      color: var(--text);
+      padding: 12px 14px;
+      border-radius: 12px;
+      box-shadow: var(--shadow);
+      display: none;
+    }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <header>
+      <div class="logo">@</div>
+      <div>
+        <h1>Email Validator</h1>
+        <p>Load a list, press Start, and sort addresses into valid, catch-all, invalid, and unknown.</p>
+      </div>
+    </header>
+    <div class="layout">
+      <aside>
+        <h2>1. Add emails</h2>
+        <p class="hint">Use a text/CSV file or paste addresses. Duplicates are removed automatically.</p>
+        <div class="tabs">
+          <button class="tab active" id="tabFile" type="button">From file</button>
+          <button class="tab" id="tabPaste" type="button">Paste list</button>
+        </div>
+        <div id="filePanel" class="file-box">
+          <div class="path" id="filePath">No file selected</div>
+          <button class="primary" id="chooseFile" type="button">Choose text or CSV file</button>
+        </div>
+        <div id="pastePanel" class="file-box hidden">
+          <textarea id="pasteBox" placeholder="one@example.com&#10;two@example.com"></textarea>
+          <div style="height:8px"></div>
+          <button class="primary" id="usePaste" type="button">Use pasted list</button>
+        </div>
+        <div class="loaded" id="loadedLabel">No emails loaded yet</div>
+
+        <h2>2. Settings</h2>
+        <div class="card">
+          <div class="setting">
+            <div class="setting-top"><span>Speed</span><span id="workersVal">8</span></div>
+            <p class="hint">How many checks at once</p>
+            <input id="workers" type="range" min="1" max="20" value="8" />
+          </div>
+          <div class="setting">
+            <div class="setting-top"><span>Timeout</span><span id="timeoutVal">10s</span></div>
+            <p class="hint">Seconds to wait on each server</p>
+            <input id="timeout" type="range" min="5" max="30" value="10" />
+          </div>
+          <div class="setting">
+            <div class="setting-top"><span>Delay</span><span id="delayVal">0.2s</span></div>
+            <p class="hint">Pause between checks on the same domain</p>
+            <input id="delay" type="range" min="0" max="2" step="0.1" value="0.2" />
+          </div>
+          <p class="hint">Save results to</p>
+          <div class="row">
+            <input id="outputDir" type="text" />
+            <button class="ghost" id="chooseFolder" type="button">Browse</button>
+          </div>
+          <label class="check"><input id="autosave" type="checkbox" checked /> Save CSV files when finished</label>
+        </div>
+
+        <h2 style="margin-top:18px">3. Run</h2>
+        <div class="actions">
+          <button class="primary" id="startBtn" type="button">Start checking</button>
+          <button class="danger" id="stopBtn" type="button" disabled>Stop</button>
+        </div>
+        <p class="hint" id="status">Load a list to get started.</p>
+      </aside>
+      <main>
+        <div class="stats">
+          <div class="card stat"><span>Valid</span><strong class="valid" id="countValid">0</strong></div>
+          <div class="card stat"><span>Catch-all</span><strong class="catch_all" id="countCatch">0</strong></div>
+          <div class="card stat"><span>Invalid</span><strong class="invalid" id="countInvalid">0</strong></div>
+          <div class="card stat"><span>Unknown</span><strong class="unknown" id="countUnknown">0</strong></div>
+        </div>
+        <div class="card progress-wrap">
+          <progress id="progress" value="0" max="100"></progress>
+          <p class="hint" id="progressLabel" style="margin:8px 0 0">Waiting to start</p>
+        </div>
+        <div class="toolbar">
+          <div class="chips" id="filters">
+            <button class="chip active" data-filter="all" type="button">All</button>
+            <button class="chip" data-filter="valid" type="button">Valid</button>
+            <button class="chip" data-filter="catch_all" type="button">Catch-all</button>
+            <button class="chip" data-filter="invalid" type="button">Invalid</button>
+            <button class="chip" data-filter="unknown" type="button">Unknown</button>
+          </div>
+          <input class="grow" id="search" type="text" placeholder="Search emails" />
+          <button class="ghost" id="exportView" type="button">Export view</button>
+          <button class="ghost" id="exportAll" type="button">Export all</button>
+        </div>
+        <div class="card" style="padding:0; overflow:auto; min-height:280px">
+          <table>
+            <thead>
+              <tr><th>Email</th><th>Result</th></tr>
+            </thead>
+            <tbody id="rows"></tbody>
+          </table>
+          <div class="empty" id="empty">Results will appear here as each address is checked.</div>
+        </div>
+      </main>
+    </div>
+  </div>
+  <div class="toast" id="toast"></div>
+  <script>
+    const state = {
+      results: [],
+      counts: { valid: 0, catch_all: 0, invalid: 0, unknown: 0 },
+      filter: "all",
+      running: false,
+      startedAt: 0,
+    };
+
+    const $ = (id) => document.getElementById(id);
+    const toast = (message) => {
+      const el = $("toast");
+      el.textContent = message;
+      el.style.display = "block";
+      setTimeout(() => { el.style.display = "none"; }, 2400);
+    };
+
+    function setSource(mode) {
+      $("tabFile").classList.toggle("active", mode === "file");
+      $("tabPaste").classList.toggle("active", mode === "paste");
+      $("filePanel").classList.toggle("hidden", mode !== "file");
+      $("pastePanel").classList.toggle("hidden", mode !== "paste");
+    }
+
+    function applyLoad(res, source) {
+      if (!res || res.cancelled) return;
+      if (!res.ok) {
+        toast(res.message || "No emails found");
+        return;
+      }
+      $("loadedLabel").textContent = res.count + " unique emails loaded" + (source ? " from " + source : "");
+      $("status").textContent = "Ready. Press Start checking when you want to begin.";
+      if (res.path) $("filePath").textContent = res.path;
+    }
+
+    function resetResults() {
+      state.results = [];
+      state.counts = { valid: 0, catch_all: 0, invalid: 0, unknown: 0 };
+      $("countValid").textContent = "0";
+      $("countCatch").textContent = "0";
+      $("countInvalid").textContent = "0";
+      $("countUnknown").textContent = "0";
+      $("progress").value = 0;
+      render();
+    }
+
+    function visibleRows() {
+      const query = $("search").value.trim().toLowerCase();
+      return state.results.filter((row) => {
+        const catOk = state.filter === "all" || row.category === state.filter;
+        const searchOk = !query || row.email.toLowerCase().includes(query) || row.status.toLowerCase().includes(query);
+        return catOk && searchOk;
+      });
+    }
+
+    function render() {
+      const rows = visibleRows();
+      $("rows").innerHTML = rows.map((row) =>
+        `<tr><td>${escapeHtml(row.email)}</td><td class="${row.category}">${escapeHtml(row.status)}</td></tr>`
+      ).join("");
+      $("empty").style.display = rows.length ? "none" : "block";
+    }
+
+    function escapeHtml(value) {
+      return String(value).replace(/[&<>"']/g, (ch) => ({
+        "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+      }[ch]));
+    }
+
+    function setRunning(running) {
+      state.running = running;
+      $("startBtn").disabled = running;
+      $("stopBtn").disabled = !running;
+      $("chooseFile").disabled = running;
+      $("usePaste").disabled = running;
+    }
+
+    window.app = {
+      onResult(payload) {
+        state.results.push(payload);
+        state.counts[payload.category] += 1;
+        $("countValid").textContent = state.counts.valid;
+        $("countCatch").textContent = state.counts.catch_all;
+        $("countInvalid").textContent = state.counts.invalid;
+        $("countUnknown").textContent = state.counts.unknown;
+        const pct = payload.total ? (payload.done / payload.total) * 100 : 0;
+        $("progress").value = pct;
+        const elapsed = Math.max((Date.now() - state.startedAt) / 1000, 0.001);
+        const eta = payload.done ? ((payload.total - payload.done) * (elapsed / payload.done)) : 0;
+        $("progressLabel").textContent =
+          `${payload.done} of ${payload.total} checked  ·  ${elapsed.toFixed(0)}s elapsed  ·  about ${eta.toFixed(0)}s left  ·  ${payload.email}`;
+        render();
+      },
+      onDone(payload) {
+        setRunning(false);
+        if (payload.cancelled) {
+          $("status").textContent = `Stopped after ${payload.count} addresses.`;
+          $("progressLabel").textContent = `Stopped · ${payload.count} results kept`;
+        } else {
+          $("progress").value = 100;
+          $("status").textContent = payload.autosave
+            ? `Finished ${payload.count} addresses. Saved to ${payload.outputDir}.`
+            : `Finished ${payload.count} addresses.`;
+          $("progressLabel").textContent = "Done";
+        }
+        render();
+      },
+      onError(payload) {
+        setRunning(false);
+        $("status").textContent = "Something went wrong.";
+        toast(payload.message || "Validation failed");
+      }
+    };
+
+    $("tabFile").onclick = () => setSource("file");
+    $("tabPaste").onclick = () => setSource("paste");
+    $("workers").oninput = () => $("workersVal").textContent = $("workers").value;
+    $("timeout").oninput = () => $("timeoutVal").textContent = $("timeout").value + "s";
+    $("delay").oninput = () => $("delayVal").textContent = Number($("delay").value).toFixed(1) + "s";
+    $("search").oninput = render;
+    $("filters").onclick = (event) => {
+      const button = event.target.closest("[data-filter]");
+      if (!button) return;
+      state.filter = button.dataset.filter;
+      [...$("filters").children].forEach((el) => el.classList.toggle("active", el === button));
+      render();
+    };
+
+    async function waitApi() {
+      for (let i = 0; i < 50; i += 1) {
+        if (window.pywebview && window.pywebview.api) return window.pywebview.api;
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+      throw new Error("Desktop bridge did not start");
+    }
+
+    window.addEventListener("pywebviewready", async () => {
+      const api = await waitApi();
+      const ready = await api.ready();
+      $("outputDir").value = ready.outputDir;
+      $("chooseFile").onclick = async () => applyLoad(await api.choose_file(), "file");
+      $("usePaste").onclick = async () => applyLoad(await api.load_text($("pasteBox").value), "pasted list");
+      $("chooseFolder").onclick = async () => {
+        const res = await api.choose_folder();
+        if (res.ok) $("outputDir").value = res.path;
+      };
+      $("startBtn").onclick = async () => {
+        resetResults();
+        state.startedAt = Date.now();
+        const res = await api.start({
+          workers: Number($("workers").value),
+          timeout: Number($("timeout").value),
+          delay: Number($("delay").value),
+          outputDir: $("outputDir").value,
+          autosave: $("autosave").checked,
+        });
+        if (!res.ok) {
+          toast(res.message);
+          return;
+        }
+        setRunning(true);
+        $("status").textContent = "Checking addresses… you can stop at any time.";
+      };
+      $("stopBtn").onclick = async () => {
+        await api.stop();
+        $("status").textContent = "Stopping after the current checks finish…";
+      };
+      $("exportView").onclick = async () => {
+        const rows = visibleRows();
+        if (!rows.length) return toast("There are no rows in the current view.");
+        const res = await api.export_rows(rows);
+        if (res.ok) toast("Saved " + res.count + " rows");
+      };
+      $("exportAll").onclick = async () => {
+        const res = await api.export_all($("outputDir").value);
+        if (!res.ok) return toast(res.message || "Nothing to export");
+        toast("Saved CSV files in " + res.path);
+      };
+    });
+  </script>
+</body>
+</html>

@@ -1,0 +1,11 @@
+.venv/
+__pycache__/
+*.pyc
+*.csv
+emails.txt
+build/
+dist/
+assets/icon.iconset/
+*.icns
+.DS_Store
+
