@@ -91,6 +91,20 @@ class HonestyTests(unittest.TestCase):
     def test_port_blocked_message(self):
         message = describe_probe_error("Connection refused [Errno 61]")
         self.assertIn("port 25", message)
+        timed_out = describe_probe_error("timed out")
+        self.assertIn("port 25", timed_out)
+
+    def test_skips_smtp_after_repeated_connect_failures(self):
+        validator = EmailValidator()
+        for _ in range(6):
+            validator._note_connect_failure()
+        self.assertTrue(validator._smtp_unreachable)
+        code, catch_all, err = validator.probe_mailbox(
+            "person@example.com", "example.com", ["mail.example.com"], True
+        )
+        self.assertIsNone(code)
+        self.assertIsNone(catch_all)
+        self.assertIn("blocked", err)
 
     def test_gmail_accept_is_not_marked_valid(self):
         validator = EmailValidator()

@@ -74,6 +74,8 @@ class Api:
         self.cancel_event: Optional[threading.Event] = None
         self.running = False
         self._lock = threading.Lock()
+        self._total = 0
+        self._finished: Optional[Dict[str, Any]] = None
 
     def _js(self, function: str, payload: Any) -> None:
         if self.window is None:
@@ -120,6 +122,22 @@ class Api:
             return {"ok": False, "cancelled": True}
         return {"ok": True, "path": selected[0]}
 
+    def get_progress(self, since: int = 0) -> Dict[str, Any]:
+        start = max(0, int(since or 0))
+        with self._lock:
+            batch = self.results[start:]
+            done = len(self.results)
+            total = self._total
+            running = self.running
+            finished = self._finished
+        return {
+            "running": running,
+            "done": done,
+            "total": total,
+            "results": [result_payload(row, start + index + 1, total) for index, row in enumerate(batch)],
+            "finished": finished,
+        }
+
     def start(self, settings: Dict[str, Any]) -> Dict[str, Any]:
         with self._lock:
             if self.running:
@@ -128,6 +146,8 @@ class Api:
                 return {"ok": False, "message": "Load a list of emails first."}
             self.running = True
             self.results = []
+            self._finished = None
+            self._total = len(self.emails)
             self.cancel_event = threading.Event()
 
         thread = threading.Thread(target=self._run, args=(dict(settings), list(self.emails)), daemon=True)
@@ -212,23 +232,32 @@ class Api:
                 cancel_event=self.cancel_event,
             )
             cancelled = self.cancel_event is not None and self.cancel_event.is_set()
-            self._js(
-                "onDone",
-                {
-                    "cancelled": cancelled,
-                    "count": len(self.results),
-                    "autosave": autosave,
-                    "outputDir": output_dir,
-                },
-            )
+            done_payload = {
+                "cancelled": cancelled,
+                "count": len(self.results),
+                "autosave": autosave,
+                "outputDir": output_dir,
+            }
+            with self._lock:
+                self._finished = done_payload
+            self._js("onDone", done_payload)
         except Exception as exc:
+            fail = {
+                "cancelled": True,
+                "count": len(self.results),
+                "autosave": autosave,
+                "outputDir": output_dir,
+            }
+            with self._lock:
+                self._finished = fail
             self._js("onError", {"message": str(exc)})
         finally:
             with self._lock:
                 self.running = False
 
     def _on_result(self, result: CheckResult, done: int, total: int) -> None:
-        self.results.append(result)
+        with self._lock:
+            self.results.append(result)
         self._js("onResult", result_payload(result, done, total))
 
 

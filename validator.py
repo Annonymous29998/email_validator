@@ -184,10 +184,21 @@ def is_opaque_provider(domain: str) -> bool:
 def describe_probe_error(err: Optional[str]) -> str:
     text = (err or "could not reach mail server").strip()
     lower = text.lower()
-    if any(token in lower for token in ("refused", "10061", "errno 61", "10013", "permission denied", "blocked")):
+    if any(
+        token in lower
+        for token in (
+            "refused",
+            "10061",
+            "10060",
+            "errno 61",
+            "10013",
+            "permission denied",
+            "blocked",
+            "timed out",
+            "timeout",
+        )
+    ):
         return "Could not reach mail server (port 25 may be blocked by your network)"
-    if "timed out" in lower or "timeout" in lower:
-        return "Mail server timed out"
     if "disconnected" in lower:
         return "Mail server disconnected"
     return text or "Could not reach mail server"
@@ -210,6 +221,10 @@ class EmailValidator:
         self._cache_lock = Lock()
         self._domain_locks: Dict[str, Lock] = {}
         self._last_probe: Dict[str, float] = {}
+        self._connect_failures = 0
+        self._connect_successes = 0
+        self._smtp_unreachable = False
+        self._smtp_fail_limit = 6
 
     def _lock_for(self, domain: str) -> Lock:
         with self._cache_lock:
@@ -294,12 +309,27 @@ class EmailValidator:
             if info is not None and info.is_catch_all is None:
                 info.is_catch_all = is_catch_all
 
+    def _note_connect_failure(self) -> None:
+        with self._cache_lock:
+            self._connect_failures += 1
+            if self._connect_successes == 0 and self._connect_failures >= self._smtp_fail_limit:
+                self._smtp_unreachable = True
+
+    def _note_connect_success(self) -> None:
+        with self._cache_lock:
+            self._connect_successes += 1
+            self._connect_failures = 0
+            self._smtp_unreachable = False
+
     def probe_mailbox(self, email: str, domain: str, mx_hosts: List[str], need_catch_all: bool) -> Tuple[Optional[int], Optional[bool], Optional[str]]:
+        if self._smtp_unreachable:
+            return None, None, "port 25 blocked"
         last_error: Optional[str] = None
-        for host in mx_hosts:
+        for host in mx_hosts[:2]:
             self._throttle(domain)
             try:
                 smtp = self._open_smtp(host)
+                self._note_connect_success()
                 try:
                     self._mail_from(smtp)
                     code = self._rcpt(smtp, email)
@@ -321,6 +351,9 @@ class EmailValidator:
                 last_error = "server disconnected"
             except (TimeoutError, smtplib.SMTPConnectError, OSError) as exc:
                 last_error = str(exc) or exc.__class__.__name__
+                self._note_connect_failure()
+                if self._smtp_unreachable:
+                    return None, None, "port 25 blocked"
             except smtplib.SMTPException as exc:
                 last_error = str(exc) or exc.__class__.__name__
         return None, None, last_error or "could not reach mail server"

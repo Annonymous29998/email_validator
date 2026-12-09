@@ -334,6 +334,8 @@
       filter: "all",
       running: false,
       startedAt: 0,
+      seen: {},
+      doneOnce: false,
     };
 
     const $ = (id) => document.getElementById(id);
@@ -372,11 +374,14 @@
     function resetResults() {
       state.results = [];
       state.counts = { valid: 0, catch_all: 0, invalid: 0, unknown: 0 };
+      state.seen = {};
+      state.doneOnce = false;
       $("countValid").textContent = "0";
       $("countCatch").textContent = "0";
       $("countInvalid").textContent = "0";
       $("countUnknown").textContent = "0";
       $("progress").value = 0;
+      $("progressLabel").textContent = "Waiting to start";
       render();
     }
 
@@ -464,8 +469,55 @@
       $("usePaste").disabled = running;
     }
 
+    let pollTimer = null;
+    let pollCursor = 0;
+    let renderTimer = null;
+
+    function stopProgressPoll() {
+      if (pollTimer) {
+        clearInterval(pollTimer);
+        pollTimer = null;
+      }
+    }
+
+    function startProgressPoll(api) {
+      pollCursor = 0;
+      stopProgressPoll();
+      if (!api || !api.get_progress) return;
+      pollTimer = setInterval(async () => {
+        try {
+          const snap = await api.get_progress(pollCursor);
+          (snap.results || []).forEach((row) => window.app.onResult(row));
+          pollCursor = snap.done || pollCursor;
+          if (state.running && (snap.done || 0) === 0 && snap.total) {
+            $("progressLabel").textContent =
+              "Still working… 0 of " + snap.total + " finished. Waiting on mail servers (this is normal if port 25 is slow or blocked).";
+          }
+          if (snap.finished) {
+            window.app.onDone(snap.finished);
+          } else if (!snap.running && !state.running) {
+            stopProgressPoll();
+          }
+        } catch (err) {
+          /* keep polling while the run is active */
+        }
+      }, 400);
+    }
+
+    function scheduleRender() {
+      if (renderTimer) return;
+      renderTimer = setTimeout(() => {
+        renderTimer = null;
+        render();
+      }, 80);
+    }
+
     window.app = {
       onResult(payload) {
+        if (!payload || !payload.email) return;
+        if (state.seen && state.seen[payload.email]) return;
+        if (!state.seen) state.seen = {};
+        state.seen[payload.email] = true;
         state.results.push(payload);
         state.counts[payload.category] += 1;
         $("countValid").textContent = state.counts.valid;
@@ -478,9 +530,12 @@
         const eta = payload.done ? ((payload.total - payload.done) * (elapsed / payload.done)) : 0;
         $("progressLabel").textContent =
           `${payload.done} of ${payload.total} checked  ·  ${elapsed.toFixed(0)}s elapsed  ·  about ${eta.toFixed(0)}s left  ·  ${payload.email}`;
-        render();
+        scheduleRender();
       },
       onDone(payload) {
+        stopProgressPoll();
+        if (state.doneOnce) return;
+        state.doneOnce = true;
         setRunning(false);
         if (payload.cancelled) {
           $("status").textContent = `Stopped after ${payload.count} addresses.`;
@@ -495,6 +550,7 @@
         render();
       },
       onError(payload) {
+        stopProgressPoll();
         setRunning(false);
         $("status").textContent = "Something went wrong.";
         toast(payload.message || "Validation failed");
@@ -554,6 +610,7 @@
             window.app.onDone({ cancelled: false, count: 4, autosave: true, outputDir: settings.outputDir });
             return { ok: true, count: 4 };
           },
+          get_progress: async () => ({ running: false, done: 4, total: 4, results: [], finished: null }),
           stop: async () => ({ ok: true }),
           copy_text: async (text) => {
             window.__copied.push(text);
@@ -587,19 +644,31 @@
       $("startBtn").onclick = async () => {
         resetResults();
         state.startedAt = Date.now();
+        const timeout = Number($("timeout").value);
+        const loaded = Number(($("loadedLabel").textContent || "").split(" ")[0]) || 0;
+        setRunning(true);
+        $("status").textContent = "Checking addresses… you can stop at any time.";
+        $("progressLabel").textContent =
+          "Starting " + loaded + " emails. The bar moves as each one finishes (port 25 blocked can mean ~" + timeout + "s before the first row).";
+        startProgressPoll(api);
         const res = await api.start({
           workers: Number($("workers").value),
-          timeout: Number($("timeout").value),
+          timeout: timeout,
           delay: Number($("delay").value),
           outputDir: $("outputDir").value,
           autosave: $("autosave").checked,
         });
         if (!res.ok) {
+          stopProgressPoll();
+          setRunning(false);
+          $("progressLabel").textContent = "Waiting to start";
           toast(res.message);
           return;
         }
-        setRunning(true);
-        $("status").textContent = "Checking addresses… you can stop at any time.";
+        if (state.running && !state.doneOnce) {
+          $("progressLabel").textContent =
+            "Starting " + res.count + " emails. The bar moves as each one finishes (port 25 blocked can mean ~" + timeout + "s before the first row).";
+        }
       };
       $("stopBtn").onclick = async () => {
         await api.stop();

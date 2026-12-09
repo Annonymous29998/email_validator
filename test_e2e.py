@@ -34,6 +34,13 @@ class ApiPathTests(unittest.TestCase):
         self.assertTrue(loaded["ok"])
         self.assertEqual(loaded["count"], 2)
 
+    def test_get_progress_starts_empty(self) -> None:
+        snap = self.api.get_progress(0)
+        self.assertFalse(snap["running"])
+        self.assertEqual(snap["done"], 0)
+        self.assertEqual(snap["results"], [])
+        self.assertIsNone(snap["finished"])
+
     def test_export_all_writes_expected_files(self) -> None:
         self.api.results = [
             CheckResult("ok@example.com", "Valid - username likely exists", "valid"),
@@ -148,6 +155,7 @@ class BrowserE2ETests(unittest.TestCase):
               window.app.onDone({ cancelled: false, count: 4, autosave: true, outputDir: settings.outputDir });
               return { ok: true, count: 4 };
             },
+            get_progress: async () => ({ running: false, done: 4, total: 4, results: [], finished: null }),
             stop: async () => ({ ok: true }),
             copy_text: async (text) => {
               window.__copied.push(text);
