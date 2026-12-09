@@ -205,7 +205,7 @@ class Api:
                 emails,
                 max_workers=max(1, int(settings.get("workers", 8))),
                 timeout=max(1, int(settings.get("timeout", 10))),
-                delay=max(0.0, float(settings.get("delay", 0.2))),
+                delay=max(0.0, float(settings.get("delay", 0.4))),
                 output_dir=output_dir,
                 write_csv=autosave,
                 on_result=self._on_result,

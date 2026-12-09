@@ -200,7 +200,7 @@ def emails_for_category(results: Iterable[CheckResult], category: str) -> List[s
 
 
 class EmailValidator:
-    def __init__(self, timeout: int = 10, delay: float = 0.0) -> None:
+    def __init__(self, timeout: int = 10, delay: float = 0.4) -> None:
         self.timeout = timeout
         self.delay = delay
         self._resolver = dns.resolver.Resolver()
@@ -473,7 +473,7 @@ def validate_email_list(
     emails: List[str],
     max_workers: int = 10,
     timeout: int = 10,
-    delay: float = 0.0,
+    delay: float = 0.4,
     output_dir: str = ".",
     write_csv: bool = True,
     on_result: Optional[Callable[[CheckResult, int, int], None]] = None,
@@ -549,8 +549,8 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
         "-d",
         "--delay",
         type=float,
-        default=0.0,
-        help="Minimum seconds between SMTP probes to the same domain",
+        default=0.4,
+        help="Minimum seconds between SMTP probes to the same domain (default: 0.4)",
     )
     return parser.parse_args(argv)
 

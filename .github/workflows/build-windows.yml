@@ -6,6 +6,10 @@ on:
     branches: [main, master]
     tags:
       - "v*"
+      - "desktop-*"
+
+permissions:
+  contents: write
 
 jobs:
   windows:
@@ -26,3 +30,18 @@ jobs:
         with:
           name: EmailValidator-windows
           path: dist/EmailValidator.exe
+      - name: Name the installer
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: bash
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          VERSION="${TAG#desktop-}"
+          VERSION="${VERSION#v}"
+          cp dist/EmailValidator.exe "dist/EmailValidator-Setup-${VERSION}.exe"
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/EmailValidator-Setup-*.exe
+          name: Email Validator ${{ github.ref_name }}
+          generate_release_notes: true
