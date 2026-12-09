@@ -145,13 +145,20 @@
       font-weight: 700;
     }
     .primary:hover { background: var(--accent-2); }
-    .primary:disabled, .danger:disabled { opacity: 0.45; cursor: not-allowed; }
+    .primary:disabled { opacity: 0.45; cursor: not-allowed; }
     .danger {
-      background: #334155;
+      background: #e11d48;
       color: white;
       border-radius: 10px;
       padding: 12px 14px;
       font-weight: 700;
+    }
+    .danger:hover { background: #be123c; }
+    .danger:disabled {
+      background: #7f1d1d;
+      color: #fecdd3;
+      opacity: 0.55;
+      cursor: not-allowed;
     }
     textarea, input[type="text"] {
       width: 100%;
@@ -267,7 +274,7 @@
           <button class="primary" id="startBtn" type="button">Start checking</button>
           <button class="danger" id="stopBtn" type="button" disabled>Stop</button>
         </div>
-        <p class="hint" id="status">Load a list to get started.</p>
+        <p class="hint" id="status">Load a list to get started. Stop is red and cuts the run right away.</p>
       </aside>
       <main>
         <div class="stats">
@@ -671,8 +678,9 @@
         }
       };
       $("stopBtn").onclick = async () => {
+        $("status").textContent = "Stopping now…";
+        $("progressLabel").textContent = "Stopping…";
         await api.stop();
-        $("status").textContent = "Stopping after the current checks finish…";
       };
       $("exportView").onclick = async () => {
         const rows = visibleRows();

@@ -2,10 +2,13 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from threading import Event
+
 from validator import (
     CheckResult,
     DomainInfo,
     EmailValidator,
+    Stopped,
     check_format,
     classify_rcpt_code,
     describe_probe_error,
@@ -105,6 +108,13 @@ class HonestyTests(unittest.TestCase):
         self.assertIsNone(code)
         self.assertIsNone(catch_all)
         self.assertIn("blocked", err)
+
+    def test_stop_raises_before_smtp(self):
+        event = Event()
+        event.set()
+        validator = EmailValidator(cancel_event=event)
+        with self.assertRaises(Stopped):
+            validator.check_email("person@example.com")
 
     def test_domain_timeout_is_cached_for_later_addresses(self):
         validator = EmailValidator()

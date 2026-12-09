@@ -8,6 +8,7 @@ import csv
 import random
 import re
 import smtplib
+import socket
 import string
 import sys
 import time
@@ -182,9 +183,15 @@ def is_opaque_provider(domain: str) -> bool:
     return domain.lower() in OPAQUE_DOMAINS
 
 
+class Stopped(Exception):
+    """Raised when the user hits Stop during a check."""
+
+
 def describe_probe_error(err: Optional[str]) -> str:
     text = (err or "could not reach mail server").strip()
     lower = text.lower()
+    if "stopped" in lower:
+        return "Stopped by user"
     if any(
         token in lower
         for token in (
@@ -212,9 +219,10 @@ def emails_for_category(results: Iterable[CheckResult], category: str) -> List[s
 
 
 class EmailValidator:
-    def __init__(self, timeout: int = 10, delay: float = 0.4) -> None:
+    def __init__(self, timeout: int = 10, delay: float = 0.4, cancel_event: Optional[Event] = None) -> None:
         self.timeout = timeout
         self.delay = delay
+        self.cancel_event = cancel_event
         self._resolver = dns.resolver.Resolver()
         self._resolver.lifetime = timeout
         self._resolver.timeout = timeout
@@ -227,9 +235,20 @@ class EmailValidator:
         self._smtp_unreachable = False
         self._smtp_fail_limit = 3
 
+    def _cancelled(self) -> bool:
+        return self.cancel_event is not None and self.cancel_event.is_set()
+
     def _lock_for(self, domain: str) -> Lock:
         with self._cache_lock:
             return self._domain_locks.setdefault(domain, Lock())
+
+    def _acquire_domain(self, domain: str) -> Lock:
+        lock = self._lock_for(domain)
+        while True:
+            if self._cancelled():
+                raise Stopped()
+            if lock.acquire(timeout=0.15):
+                return lock
 
     def _throttle(self, domain: str) -> None:
         if self.delay <= 0:
@@ -237,8 +256,11 @@ class EmailValidator:
         with self._cache_lock:
             last = self._last_probe.get(domain, 0.0)
             wait = self.delay - (time.time() - last)
-        if wait > 0:
-            time.sleep(wait)
+        end = time.monotonic() + max(0.0, wait)
+        while time.monotonic() < end:
+            if self._cancelled():
+                raise Stopped()
+            time.sleep(min(0.15, end - time.monotonic()))
         with self._cache_lock:
             self._last_probe[domain] = time.time()
 
@@ -250,9 +272,34 @@ class EmailValidator:
             raise dns.resolver.NoAnswer
         return hosts
 
+    def _connect_socket(self, host: str, port: int = 25) -> socket.socket:
+        deadline = time.monotonic() + self.timeout
+        last_exc: Optional[BaseException] = None
+        while time.monotonic() < deadline:
+            if self._cancelled():
+                raise Stopped()
+            slice_timeout = min(0.4, max(0.05, deadline - time.monotonic()))
+            try:
+                return socket.create_connection((host, port), timeout=slice_timeout)
+            except socket.timeout as exc:
+                last_exc = exc
+            except OSError as exc:
+                text = str(exc).lower()
+                if exc.errno in (110, 10060, 10035) or "timed out" in text or "timeout" in text:
+                    last_exc = exc
+                    continue
+                raise
+        raise TimeoutError("timed out") from last_exc
+
     def _open_smtp(self, host: str) -> smtplib.SMTP:
-        smtp = smtplib.SMTP(timeout=self.timeout)
-        smtp.connect(host, 25)
+        sock = self._connect_socket(host)
+        smtp = smtplib.SMTP()
+        smtp.timeout = self.timeout
+        smtp.sock = sock
+        code, msg = smtp.getreply()
+        if code != 220:
+            smtp.close()
+            raise smtplib.SMTPConnectError(code, msg)
         smtp.ehlo_or_helo_if_needed()
         if smtp.has_extn("starttls"):
             smtp.starttls()
@@ -323,10 +370,14 @@ class EmailValidator:
             self._smtp_unreachable = False
 
     def probe_mailbox(self, email: str, domain: str, mx_hosts: List[str], need_catch_all: bool) -> Tuple[Optional[int], Optional[bool], Optional[str]]:
+        if self._cancelled():
+            raise Stopped()
         if self._smtp_unreachable:
             return None, None, "port 25 blocked"
         last_error: Optional[str] = None
         for host in mx_hosts[:2]:
+            if self._cancelled():
+                raise Stopped()
             self._throttle(domain)
             try:
                 smtp = self._open_smtp(host)
@@ -350,7 +401,11 @@ class EmailValidator:
                         smtp.close()
             except smtplib.SMTPServerDisconnected:
                 last_error = "server disconnected"
+            except Stopped:
+                raise
             except (TimeoutError, smtplib.SMTPConnectError, OSError) as exc:
+                if self._cancelled():
+                    raise Stopped()
                 last_error = str(exc) or exc.__class__.__name__
                 self._note_connect_failure()
                 if self._smtp_unreachable:
@@ -365,9 +420,12 @@ class EmailValidator:
         format_ok, format_reason = check_format(email)
         if not format_ok:
             return make_result(email, "invalid", format_reason, format_ok=False, mx_ok=False)
+        if self._cancelled():
+            raise Stopped()
 
         domain = email.split("@", 1)[1]
-        with self._lock_for(domain):
+        lock = self._acquire_domain(domain)
+        try:
             info = self.get_domain_info(domain)
             if not info.mx_hosts:
                 error = info.error or "Invalid - domain not found"
@@ -390,6 +448,8 @@ class EmailValidator:
             self._remember_catch_all(domain, catch_all)
 
             if code is None:
+                if self._cancelled() or (err and "stopped" in err.lower()):
+                    raise Stopped()
                 info.smtp_error = err or "port 25 blocked"
                 return make_result(email, "unknown", describe_probe_error(err), format_ok=True, mx_ok=True)
 
@@ -452,6 +512,8 @@ class EmailValidator:
                 format_ok=True,
                 mx_ok=True,
             )
+        finally:
+            lock.release()
 
 
 def parse_email_text(text: str) -> List[str]:
@@ -529,7 +591,7 @@ def validate_email_list(
             print("No emails to validate.")
         return empty_buckets()
 
-    validator = EmailValidator(timeout=timeout, delay=delay)
+    validator = EmailValidator(timeout=timeout, delay=delay, cancel_event=cancel_event)
     buckets = empty_buckets()
     start_time = time.time()
     total = len(emails)
@@ -544,11 +606,14 @@ def validate_email_list(
                 cancelled = True
                 break
             email = futures[future]
-            done += 1
             try:
                 result = future.result()
+            except Stopped:
+                cancelled = True
+                break
             except Exception as exc:
                 result = make_result(email, "unknown", f"Unexpected error: {exc}")
+            done += 1
             buckets[result.category].append(result)
             if on_result is not None:
                 on_result(result, done, total)
