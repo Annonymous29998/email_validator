@@ -25,6 +25,37 @@ EMAIL_RE = re.compile(r"^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$")
 ACCEPT_CODES = {250, 251}
 TEMP_CODES = {421, 450, 451, 452, 455}
 
+# Consumer mailbox hosts that accept or reject RCPT without revealing real mailboxes.
+OPAQUE_DOMAINS = {
+    "gmail.com",
+    "googlemail.com",
+    "outlook.com",
+    "hotmail.com",
+    "live.com",
+    "msn.com",
+    "yahoo.com",
+    "ymail.com",
+    "yahoo.co.uk",
+    "icloud.com",
+    "me.com",
+    "mac.com",
+    "aol.com",
+    "proton.me",
+    "protonmail.com",
+    "gmx.com",
+    "gmx.net",
+    "zoho.com",
+    "mail.com",
+}
+
+EXPORT_FILENAMES = {
+    "all": "all_results.csv",
+    "valid": "valid_emails.csv",
+    "catch_all": "catch_all_emails.csv",
+    "invalid": "invalid_emails.csv",
+    "unknown": "unknown_emails.csv",
+}
+
 
 @dataclass(frozen=True)
 class CheckResult:
@@ -81,6 +112,28 @@ def idna_domain(domain: str) -> str:
         return domain.encode("idna").decode("ascii")
     except UnicodeError:
         return domain
+
+
+def is_opaque_provider(domain: str) -> bool:
+    return domain.lower() in OPAQUE_DOMAINS
+
+
+def describe_probe_error(err: Optional[str]) -> str:
+    text = (err or "could not reach mail server").strip()
+    lower = text.lower()
+    if any(token in lower for token in ("refused", "10061", "errno 61", "10013", "permission denied", "blocked")):
+        return "Unknown - could not reach mail server (port 25 may be blocked by your network)"
+    if "timed out" in lower or "timeout" in lower:
+        return "Unknown - mail server timed out"
+    if "disconnected" in lower:
+        return "Unknown - server disconnected"
+    return f"Unknown - {text}"
+
+
+def emails_for_category(results: Iterable[CheckResult], category: str) -> List[str]:
+    if category == "all":
+        return [row.email for row in results]
+    return [row.email for row in results if row.category == category]
 
 
 class EmailValidator:
@@ -227,20 +280,33 @@ class EmailValidator:
             self._remember_catch_all(domain, catch_all)
 
             if code is None:
-                return CheckResult(email, f"Unknown - {err}", "unknown")
+                return CheckResult(email, describe_probe_error(err), "unknown")
 
             kind = classify_rcpt_code(code)
+            opaque = is_opaque_provider(domain)
             if kind == "temp":
                 return CheckResult(email, f"Unknown - temporary SMTP {code}", "unknown")
             if kind == "reject":
+                if opaque:
+                    return CheckResult(
+                        email,
+                        "Unknown - provider does not confirm whether this mailbox exists",
+                        "unknown",
+                    )
                 return CheckResult(email, f"Invalid - username rejected ({code})", "invalid")
 
             is_catch_all = info.is_catch_all
             if is_catch_all is True:
                 return CheckResult(email, "Uncertain - domain is catch-all", "catch_all")
+            if opaque:
+                return CheckResult(
+                    email,
+                    "Unknown - provider does not confirm whether this mailbox exists",
+                    "unknown",
+                )
             if is_catch_all is False:
                 return CheckResult(email, "Valid - username likely exists", "valid")
-            return CheckResult(email, "Valid - accepted (catch-all unconfirmed)", "valid")
+            return CheckResult(email, "Unknown - catch-all could not be confirmed", "unknown")
 
 
 def parse_email_text(text: str) -> List[str]:
@@ -277,17 +343,16 @@ def read_emails_from_file(file_path: str) -> List[str]:
 
 def save_to_csv(rows: Iterable[CheckResult], filename: Path, quiet: bool = False) -> None:
     rows = list(rows)
-    if not rows:
-        if not quiet:
-            print(f"No emails to save to {filename}.")
-        return
     filename.parent.mkdir(parents=True, exist_ok=True)
     with filename.open("w", newline="", encoding="utf-8") as handle:
         writer = csv.writer(handle)
         writer.writerow(["Email", "Status"])
         writer.writerows((row.email, row.status) for row in rows)
     if not quiet:
-        print(f"Saved {len(rows)} emails to {filename}")
+        if rows:
+            print(f"Saved {len(rows)} emails to {filename}")
+        else:
+            print(f"No emails to save to {filename}.")
 
 
 def empty_buckets() -> Dict[str, List[CheckResult]]:
@@ -340,10 +405,10 @@ def validate_email_list(
     if write_csv:
         out = Path(output_dir)
         quiet = on_result is not None
-        save_to_csv(buckets["valid"], out / "valid_emails.csv", quiet=quiet)
-        save_to_csv(buckets["catch_all"], out / "catch_all_emails.csv", quiet=quiet)
-        save_to_csv(buckets["invalid"], out / "invalid_emails.csv", quiet=quiet)
-        save_to_csv(buckets["unknown"], out / "unknown_emails.csv", quiet=quiet)
+        save_to_csv(buckets["valid"], out / EXPORT_FILENAMES["valid"], quiet=quiet)
+        save_to_csv(buckets["catch_all"], out / EXPORT_FILENAMES["catch_all"], quiet=quiet)
+        save_to_csv(buckets["invalid"], out / EXPORT_FILENAMES["invalid"], quiet=quiet)
+        save_to_csv(buckets["unknown"], out / EXPORT_FILENAMES["unknown"], quiet=quiet)
 
     if on_result is None:
         elapsed = time.time() - start_time

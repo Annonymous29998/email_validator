@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import subprocess
 import sys
 import threading
 from pathlib import Path
@@ -11,7 +12,14 @@ from typing import Any, Dict, List, Optional
 
 import webview
 
-from validator import CheckResult, parse_email_text, save_to_csv, validate_email_list
+from validator import (
+    EXPORT_FILENAMES,
+    CheckResult,
+    emails_for_category,
+    parse_email_text,
+    save_to_csv,
+    validate_email_list,
+)
 
 CATEGORIES = ("valid", "catch_all", "invalid", "unknown")
 
@@ -25,6 +33,23 @@ def default_output_dir() -> Path:
     path = Path.home() / "Documents" / "EmailValidator"
     path.mkdir(parents=True, exist_ok=True)
     return path
+
+
+def copy_to_clipboard(text: str) -> None:
+    encoded = text.encode("utf-8")
+    if sys.platform == "darwin":
+        subprocess.run(["pbcopy"], input=encoded, check=True)
+        return
+    if sys.platform == "win32":
+        subprocess.run(["clip"], input=encoded, check=True)
+        return
+    for command in (["xclip", "-selection", "clipboard"], ["xsel", "--clipboard", "--input"]):
+        try:
+            subprocess.run(command, input=encoded, check=True)
+            return
+        except (FileNotFoundError, subprocess.CalledProcessError):
+            continue
+    raise RuntimeError("No clipboard tool is available")
 
 
 def result_payload(result: CheckResult, done: int, total: int) -> Dict[str, Any]:
@@ -125,17 +150,37 @@ class Api:
         save_to_csv(results, path, quiet=True)
         return {"ok": True, "path": str(path), "count": len(results)}
 
+    def copy_text(self, text: str) -> Dict[str, Any]:
+        if not text:
+            return {"ok": False, "message": "Nothing to copy"}
+        try:
+            copy_to_clipboard(text)
+        except Exception as exc:
+            return {"ok": True, "count": text.count("\n") + 1, "text": text, "clipboard": False, "message": str(exc)}
+        return {"ok": True, "count": text.count("\n") + 1, "text": text, "clipboard": True}
+
+    def copy_category(self, category: str) -> Dict[str, Any]:
+        emails = emails_for_category(self.results, category or "all")
+        if not emails:
+            return {"ok": False, "message": "Nothing to copy in this tab."}
+        return self.copy_text("\n".join(emails))
+
     def export_all(self, output_dir: str) -> Dict[str, Any]:
         if not self.results:
             return {"ok": False, "message": "Run a check first, then export."}
         folder = Path(output_dir.strip() or default_output_dir())
         grouped = {key: [row for row in self.results if row.category == key] for key in CATEGORIES}
-        save_to_csv(self.results, folder / "all_results.csv", quiet=True)
-        save_to_csv(grouped["valid"], folder / "valid_emails.csv", quiet=True)
-        save_to_csv(grouped["catch_all"], folder / "catch_all_emails.csv", quiet=True)
-        save_to_csv(grouped["invalid"], folder / "invalid_emails.csv", quiet=True)
-        save_to_csv(grouped["unknown"], folder / "unknown_emails.csv", quiet=True)
-        return {"ok": True, "path": str(folder), "count": len(self.results)}
+        save_to_csv(self.results, folder / EXPORT_FILENAMES["all"], quiet=True)
+        save_to_csv(grouped["valid"], folder / EXPORT_FILENAMES["valid"], quiet=True)
+        save_to_csv(grouped["catch_all"], folder / EXPORT_FILENAMES["catch_all"], quiet=True)
+        save_to_csv(grouped["invalid"], folder / EXPORT_FILENAMES["invalid"], quiet=True)
+        save_to_csv(grouped["unknown"], folder / EXPORT_FILENAMES["unknown"], quiet=True)
+        return {
+            "ok": True,
+            "path": str(folder),
+            "count": len(self.results),
+            "files": [str(folder / name) for name in EXPORT_FILENAMES.values()],
+        }
 
     def _run(self, settings: Dict[str, Any], emails: List[str]) -> None:
         output_dir = str(settings.get("outputDir") or default_output_dir())

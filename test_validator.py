@@ -3,7 +3,13 @@ import unittest
 from pathlib import Path
 
 from validator import (
+    CheckResult,
+    DomainInfo,
+    EmailValidator,
     classify_rcpt_code,
+    describe_probe_error,
+    emails_for_category,
+    is_opaque_provider,
     is_valid_email_format,
     normalize_email,
     parse_args,
@@ -68,6 +74,43 @@ class FileAndCliTests(unittest.TestCase):
             emails,
             ["one@example.com", "two@example.com", "three@example.com"],
         )
+
+
+class HonestyTests(unittest.TestCase):
+    def test_gmail_is_opaque(self):
+        self.assertTrue(is_opaque_provider("gmail.com"))
+        self.assertFalse(is_opaque_provider("mycompany.io"))
+
+    def test_port_blocked_message(self):
+        message = describe_probe_error("Connection refused [Errno 61]")
+        self.assertIn("port 25", message)
+
+    def test_gmail_accept_is_not_marked_valid(self):
+        validator = EmailValidator()
+        validator.get_domain_info = lambda _domain: DomainInfo(
+            mx_hosts=["gmail-smtp-in.l.google.com"], is_catch_all=False
+        )
+        validator.probe_mailbox = lambda *_args, **_kwargs: (250, False, None)
+        result = validator.check_email("person@gmail.com")
+        self.assertEqual(result.category, "unknown")
+        self.assertNotIn("Valid", result.status)
+
+    def test_confirmed_custom_domain_can_be_valid(self):
+        validator = EmailValidator()
+        validator.get_domain_info = lambda _domain: DomainInfo(
+            mx_hosts=["mail.example.com"], is_catch_all=False
+        )
+        validator.probe_mailbox = lambda *_args, **_kwargs: (250, False, None)
+        result = validator.check_email("person@example.com")
+        self.assertEqual(result.category, "valid")
+
+    def test_copy_helper_follows_tabs(self):
+        rows = [
+            CheckResult("a@x.com", "Valid", "valid"),
+            CheckResult("b@x.com", "Invalid", "invalid"),
+        ]
+        self.assertEqual(emails_for_category(rows, "all"), ["a@x.com", "b@x.com"])
+        self.assertEqual(emails_for_category(rows, "valid"), ["a@x.com"])
 
 
 if __name__ == "__main__":
